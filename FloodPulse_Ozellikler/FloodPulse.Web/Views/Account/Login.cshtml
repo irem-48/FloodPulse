@@ -1,0 +1,61 @@
+@model LoginViewModel
+@{
+  ViewData["Title"] = "Giriş";
+  ViewData["Bare"] = true;
+}
+
+<div class="auth-shell">
+  <section class="auth-hero">
+    <partial name="_RainBackground" />
+    <svg class="hero-cloud" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cloud-rain"></use></svg>
+    <div class="auth-hero-inner">
+      <div class="brand-lockup">
+        <span class="brand-mark lg"><svg class="icon"><use href="#i-drop"></use></svg></span>
+        <span>FloodPulse</span>
+      </div>
+      <h1>Su baskınlarını birlikte izleyin</h1>
+      <p class="lead">Vatandaş bildirimleri ve hava verisi tek ekranda; risk puanı gerekçeleriyle birlikte.</p>
+      <ul class="feature-list">
+        <li><span class="f-icon"><svg class="icon"><use href="#i-pin"></use></svg></span><div><strong>Haritadan bildirim</strong><small>Olay konumunu işaretleyin, fotoğraf ekleyin.</small></div></li>
+        <li><span class="f-icon"><svg class="icon"><use href="#i-activity"></use></svg></span><div><strong>Açıklanabilir risk puanı</strong><small>Yağış, geçmiş olaylar ve bildirim yoğunluğu tek puanda.</small></div></li>
+        <li><span class="f-icon"><svg class="icon"><use href="#i-tasks"></use></svg></span><div><strong>Müdahale takibi</strong><small>Doğrulamadan çözüme kadar durum ve görev kaydı.</small></div></li>
+      </ul>
+      <p class="hero-note">FloodPulse resmî bir uyarı sistemi değildir. Acil durumlarda 112'yi arayın.</p>
+    </div>
+    <svg class="hero-wave" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0,64 C240,120 480,0 720,48 C960,96 1200,16 1440,64 L1440,120 L0,120 Z"></path></svg>
+  </section>
+
+  <section class="auth-panel">
+    <div class="auth-card">
+      <h2>Hoş geldiniz</h2>
+      <p class="sub">Devam etmek için hesabınıza giriş yapın.</p>
+
+      <form asp-action="Login" asp-route-returnUrl="@ViewData["ReturnUrl"]" method="post">
+        <div asp-validation-summary="ModelOnly" class="text-danger mb-2"></div>
+        <div class="mb-3">
+          <label asp-for="Email" class="form-label"></label>
+          <input asp-for="Email" class="form-control" autocomplete="username" autofocus />
+          <span asp-validation-for="Email" class="text-danger"></span>
+        </div>
+        <div class="mb-3">
+          <label asp-for="Password" class="form-label"></label>
+          <div class="input-group password-group">
+          <input asp-for="Password" class="form-control" autocomplete="current-password" />
+          <button type="button" class="btn btn-outline-secondary" data-toggle-password="#Password" aria-label="Parolayı göster" aria-pressed="false" title="Parolayı göster"><svg class="icon"><use href="#i-eye"></use></svg></button>
+          </div>
+          <span asp-validation-for="Password" class="text-danger"></span>
+        </div>
+        <div class="form-check mb-4">
+          <input asp-for="RememberMe" class="form-check-input" />
+          <label asp-for="RememberMe" class="form-check-label"></label>
+        </div>
+        <button type="submit" class="btn btn-primary w-100">Giriş Yap</button>
+      </form>
+
+      <p class="auth-switch">Hesabınız yok mu? <a asp-action="Register" class="fw-semibold">Kayıt olun</a></p>
+      <p class="auth-foot">Hava verisi: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a></p>
+    </div>
+  </section>
+</div>
+
+@section Scripts { <partial name="_ValidationScriptsPartial" /> }

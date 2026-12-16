@@ -1,0 +1,69 @@
+@model RegisterViewModel
+@{
+  ViewData["Title"] = "Kayıt Ol";
+  ViewData["Bare"] = true;
+}
+
+<div class="auth-shell">
+  <section class="auth-hero">
+    <partial name="_RainBackground" />
+    <svg class="hero-cloud" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cloud-rain"></use></svg>
+    <div class="auth-hero-inner">
+      <div class="brand-lockup">
+        <span class="brand-mark lg"><svg class="icon"><use href="#i-drop"></use></svg></span>
+        <span>FloodPulse</span>
+      </div>
+      <h1>Bölgenizdeki su baskınlarını bildirin</h1>
+      <p class="lead">Gördüğünüz taşkın, su birikmesi veya tıkalı mazgalı konumuyla birlikte iletin; durumunu takip edin.</p>
+      <ul class="feature-list">
+        <li><span class="f-icon"><svg class="icon"><use href="#i-pin"></use></svg></span><div><strong>Konum ve fotoğraf</strong><small>Haritadan işaretleyin, en fazla 3 fotoğraf ekleyin.</small></div></li>
+        <li><span class="f-icon"><svg class="icon"><use href="#i-clock"></use></svg></span><div><strong>Durum takibi</strong><small>Bildiriminiz incelenince ve müdahale edilince görürsünüz.</small></div></li>
+        <li><span class="f-icon"><svg class="icon"><use href="#i-shield"></use></svg></span><div><strong>Verileriniz korunur</strong><small>Konum ve fotoğraflar yalnızca size ve yetkililere görünür.</small></div></li>
+      </ul>
+      <p class="hero-note">FloodPulse resmî bir ihbar kanalı değildir. Acil durumlarda 112'yi arayın.</p>
+    </div>
+    <svg class="hero-wave" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0,64 C240,120 480,0 720,48 C960,96 1200,16 1440,64 L1440,120 L0,120 Z"></path></svg>
+  </section>
+
+  <section class="auth-panel">
+    <div class="auth-card">
+      <h2>Hesap oluşturun</h2>
+      <p class="sub">Birkaç bilgiyle bildirim göndermeye başlayın.</p>
+
+      <form asp-action="Register" method="post">
+        <div asp-validation-summary="ModelOnly" class="text-danger mb-2"></div>
+        <div class="mb-3">
+          <label asp-for="FullName" class="form-label"></label>
+          <input asp-for="FullName" class="form-control" autocomplete="name" autofocus />
+          <span asp-validation-for="FullName" class="text-danger"></span>
+        </div>
+        <div class="mb-3">
+          <label asp-for="Email" class="form-label"></label>
+          <input asp-for="Email" class="form-control" autocomplete="email" />
+          <span asp-validation-for="Email" class="text-danger"></span>
+        </div>
+        <div class="mb-3">
+          <label asp-for="Password" class="form-label"></label>
+        <div class="input-group password-group">
+          <input asp-for="Password" class="form-control" autocomplete="new-password" />
+          <button type="button" class="btn btn-outline-secondary" data-toggle-password="#Password" aria-label="Parolayı göster" aria-pressed="false" title="Parolayı göster"><svg class="icon"><use href="#i-eye"></use></svg></button>
+        </div>
+          <span asp-validation-for="Password" class="text-danger"></span>
+        </div>
+        <div class="mb-4">
+          <label asp-for="ConfirmPassword" class="form-label"></label>
+        <div class="input-group password-group">
+          <input asp-for="ConfirmPassword" class="form-control" autocomplete="new-password" />
+          <button type="button" class="btn btn-outline-secondary" data-toggle-password="#ConfirmPassword" aria-label="Parolayı göster" aria-pressed="false" title="Parolayı göster"><svg class="icon"><use href="#i-eye"></use></svg></button>
+        </div>
+          <span asp-validation-for="ConfirmPassword" class="text-danger"></span>
+        </div>
+        <button type="submit" class="btn btn-primary w-100">Kayıt Ol</button>
+      </form>
+
+      <p class="auth-switch">Zaten hesabınız var mı? <a asp-action="Login" class="fw-semibold">Giriş yapın</a></p>
+    </div>
+  </section>
+</div>
+
+@section Scripts { <partial name="_ValidationScriptsPartial" /> }

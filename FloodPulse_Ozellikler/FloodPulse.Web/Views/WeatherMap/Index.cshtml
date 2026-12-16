@@ -1,0 +1,349 @@
+@using System.Text.Json
+@inject FloodPulse.Business.Interfaces.IPilotRegion Pilot
+@{
+  ViewData["Title"] = "Hava Haritası";
+  var isStaff = User.IsInRole("Authority") || User.IsInRole("Admin");
+  var cfgJson = JsonSerializer.Serialize(new
+  {
+    isStaff,
+    name = Pilot.Name,
+    zones = Pilot.Zones.Select(z => new
+    {
+      name = z.Name, minLat = z.MinLatitude, maxLat = z.MaxLatitude,
+      minLng = z.MinLongitude, maxLng = z.MaxLongitude, priority = z.Priority
+    })
+  });
+}
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h2 class="mb-0">Hava Haritası</h2>
+    <small class="text-muted">@Pilot.Name bölgesinde yağış yoğunluğu (model verisi)</small>
+  </div>
+  <span id="wxInfo" class="small text-muted">Veri yükleniyor...</span>
+</div>
+
+<div id="wxAlert"></div>
+
+<div class="card mb-3">
+  <div class="card-body">
+    <div class="row g-3 align-items-center">
+      <div class="col-lg-6">
+        <div class="btn-group w-100" role="group" aria-label="Gösterim türü">
+          <input type="radio" class="btn-check" name="wxMode" id="mHourly" value="hourly" checked />
+          <label class="btn btn-outline-primary" for="mHourly">Saatlik</label>
+          <input type="radio" class="btn-check" name="wxMode" id="mPast" value="past24" />
+          <label class="btn btn-outline-primary" for="mPast">Son 24 saat toplamı</label>
+          <input type="radio" class="btn-check" name="wxMode" id="mNext" value="next24" />
+          <label class="btn btn-outline-primary" for="mNext">Önümüzdeki 24 saat (tahmin)</label>
+        </div>
+      </div>
+      <div class="col-lg-6" id="timeControls">
+        <div class="d-flex align-items-center gap-2">
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnPlay" style="min-width:84px">Oynat</button>
+          <input type="range" class="form-range flex-grow-1" id="slider" min="-24" max="24" step="1" value="0" aria-label="Zaman" />
+        </div>
+      </div>
+    </div>
+    <div class="d-flex flex-wrap gap-3 mt-3 align-items-center">
+      <div class="form-check mb-0">
+        <input class="form-check-input" type="checkbox" id="chkZones" checked />
+        <label class="form-check-label" for="chkZones">Pilot bölge sınırları</label>
+      </div>
+      @if (isStaff)
+      {
+        <div class="form-check mb-0">
+          <input class="form-check-input" type="checkbox" id="chkReports" />
+          <label class="form-check-label" for="chkReports">Bildirimleri göster</label>
+        </div>
+      }
+      <span id="timeLabel" class="fw-semibold ms-auto"></span>
+    </div>
+  </div>
+</div>
+
+<div id="wxMap" style="height:600px;border:1px solid var(--fp-line);border-radius:14px"></div>
+
+<div class="card mt-3">
+  <div class="card-body">
+    <div class="d-flex flex-wrap justify-content-between gap-2 mb-2">
+      <strong id="legendTitle">Yağış</strong>
+      <span id="wxStat" class="wx-stat"></span>
+    </div>
+    <div id="legend" class="wx-legend"></div>
+  </div>
+</div>
+
+<p class="small text-muted mt-3">
+  Bu harita bir hava modelinin yaklaşık 20 km'lik ızgara özetidir; radar veya istasyon ölçümü değildir.
+  Kısa süreli ve dar alanlı sağanaklar görünmeyebilir, değerler resmî uyarı niteliği taşımaz.
+  Saatlik renk sınıfları, yaygın kullanılan hafif (&lt; 2,5 mm/sa), orta (2,5–7,6) ve şiddetli (&gt; 7,6) ayrımını izler; resmî uyarı eşikleri değildir.
+  Veri: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a>
+</p>
+
+@section Scripts {
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    (function () {
+      'use strict';
+      const cfg = @Html.Raw(cfgJson);
+      const dataUrl = '@Url.Action("Data", "WeatherMap")';
+      const markersUrl = '@Url.Action("Markers", "Map")';
+      const detailsBase = '@Url.Action("Details", "Review")';
+
+      // Renk ölçekleri: eşikler ve renkler (ilk eşiğin altı "yağış yok" sayılır, boyanmaz)
+      const SCALES = {
+        hourly: { unit: 'mm/sa', thr: [0.1, 0.5, 1, 2.5, 5, 7.6, 15],
+                  colors: ['#c6e9f7', '#8fd0ef', '#4aa8e0', '#2f6fd0', '#7b4fd0', '#c13bb5', '#e0214a'] },
+        sum:    { unit: 'mm', thr: [0.5, 2, 5, 10, 25, 50, 100],
+                  colors: ['#c6e9f7', '#8fd0ef', '#4aa8e0', '#2f6fd0', '#7b4fd0', '#c13bb5', '#e0214a'] }
+      };
+
+      const map = L.map('wxMap');
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 18, attribution: '&copy; OpenStreetMap katkıda bulunanlar'
+      }).addTo(map);
+
+      // Pilot bölgeye sığdır ve sınır kutularını çiz
+      const zoneLayer = L.layerGroup();
+      let bounds = null;
+      cfg.zones.forEach(function (z) {
+        const b = L.latLngBounds([[z.minLat, z.minLng], [z.maxLat, z.maxLng]]);
+        bounds = bounds ? bounds.extend(b) : b;
+        L.rectangle(b, { color: z.priority ? '#0d3b66' : '#6b7f92', weight: 1.5, dashArray: '5', fill: false, interactive: false }).addTo(zoneLayer);
+      });
+      if (bounds) map.fitBounds(bounds.pad(0.05)); else map.setView([36.9, 28.4], 8);
+      zoneLayer.addTo(map);
+
+      const cellLayer = L.layerGroup().addTo(map);
+      const reportLayer = L.layerGroup();
+
+      let data = null;
+      let rects = [];       // { rect, cell }
+      let mode = 'hourly';
+      let offset = 0;       // şimdiye göre saat farkı (-24..+24)
+      let timer = null;
+
+      const el = function (id) { return document.getElementById(id); };
+      const fmtTime = function (iso) {
+        return new Date(iso).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      };
+      const fmtNum = function (v) { return v.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }); };
+
+      // Şu anki saatin zaman dizisindeki konumu (istemci saatine göre; önbellek yaşlansa da doğru kalır)
+      function nowIndex() {
+        let idx = 0;
+        const now = Date.now();
+        for (let i = 0; i < data.times.length; i++) {
+          if (Date.parse(data.times[i]) <= now) idx = i; else break;
+        }
+        return idx;
+      }
+
+      function sumRange(values, from, to) {
+        let sum = 0, count = 0;
+        for (let i = Math.max(0, from); i <= Math.min(values.length - 1, to); i++) {
+          if (values[i] !== null && values[i] !== undefined) { sum += values[i]; count++; }
+        }
+        return count === 0 ? null : sum;   // hiç veri yoksa null (0 değil)
+      }
+
+      function valueFor(cell, ni) {
+        if (mode === 'hourly') {
+          const idx = Math.min(Math.max(ni + offset, 0), cell.values.length - 1);
+          const v = cell.values[idx];
+          return v === undefined ? null : v;
+        }
+        if (mode === 'past24') return sumRange(cell.values, ni - 23, ni);
+        return sumRange(cell.values, ni + 1, ni + 24);
+      }
+
+      function binFor(v, scale) {
+        if (v === null) return -2;            // veri yok
+        if (v < scale.thr[0]) return -1;      // yağış yok
+        let bin = 0;
+        for (let i = 0; i < scale.thr.length; i++) if (v >= scale.thr[i]) bin = i;
+        return bin;
+      }
+
+      function renderLegend(scale) {
+        const box = el('legend');
+        box.textContent = '';
+        const add = function (color, text, extra) {
+          const s = document.createElement('span');
+          s.className = 'wx-swatch';
+          const i = document.createElement('i');
+          i.style.background = color;
+          if (extra) i.style.opacity = extra;
+          s.appendChild(i);
+          s.appendChild(document.createTextNode(text));
+          box.appendChild(s);
+        };
+        add('#ffffff', '< ' + scale.thr[0].toString().replace('.', ',') + ' ' + scale.unit + ' (yağış yok)');
+        scale.colors.forEach(function (c, i) {
+          const lo = scale.thr[i].toString().replace('.', ',');
+          const hi = i + 1 < scale.thr.length ? scale.thr[i + 1].toString().replace('.', ',') : null;
+          add(c, hi ? lo + ' – ' + hi : '≥ ' + lo);
+        });
+        add('#9aa7b3', 'veri yok', '0.5');
+        el('legendTitle').textContent = (mode === 'hourly' ? 'Saatlik yağış' : mode === 'past24' ? 'Son 24 saat toplam yağış' : 'Önümüzdeki 24 saat tahmini toplam yağış') + ' (' + scale.unit + ')';
+      }
+
+      function render() {
+        if (!data) return;
+        const ni = nowIndex();
+        const scale = mode === 'hourly' ? SCALES.hourly : SCALES.sum;
+        renderLegend(scale);
+
+        let max = null, maxCell = null, wet = 0;
+        rects.forEach(function (r) {
+          const v = valueFor(r.cell, ni);
+          const bin = binFor(v, scale);
+          let text;
+          if (bin === -2) {
+            r.rect.setStyle({ fillColor: '#9aa7b3', fillOpacity: 0.22, color: '#9aa7b3', weight: 0.5, opacity: 0.35, dashArray: '3' });
+            text = 'Veri yok';
+          } else if (bin === -1) {
+            r.rect.setStyle({ fillColor: '#ffffff', fillOpacity: 0, color: '#7fa6c4', weight: 0.5, opacity: 0.3, dashArray: null });
+            text = 'Yağış yok (' + fmtNum(v) + ' ' + scale.unit + ')';
+          } else {
+            r.rect.setStyle({ fillColor: scale.colors[bin], fillOpacity: 0.62, color: '#ffffff', weight: 0.5, opacity: 0.6, dashArray: null });
+            text = fmtNum(v) + ' ' + scale.unit;
+            wet++;
+          }
+          if (v !== null && (max === null || v > max)) { max = v; maxCell = r.cell; }
+          r.rect.setTooltipContent(r.cell.lat.toFixed(1).replace('.', ',') + '°K, ' + r.cell.lng.toFixed(1).replace('.', ',') + '°D: ' + text);
+        });
+
+        // Zaman etiketi
+        const lastIdx = data.times.length - 1;
+        if (mode === 'hourly') {
+          const idx = Math.min(Math.max(ni + offset, 0), lastIdx);
+          const rel = offset === 0 ? 'Şimdi' : (offset > 0 ? '+' + offset + ' sa' : offset + ' sa');
+          el('timeLabel').textContent = fmtTime(data.times[idx]) + ' (' + rel + ') · önceki 1 saatin yağışı';
+        } else if (mode === 'past24') {
+          el('timeLabel').textContent = fmtTime(data.times[Math.max(0, ni - 23)]) + ' → ' + fmtTime(data.times[ni]);
+        } else {
+          el('timeLabel').textContent = fmtTime(data.times[Math.min(lastIdx, ni + 1)]) + ' → ' + fmtTime(data.times[Math.min(lastIdx, ni + 24)]);
+        }
+
+        el('wxStat').textContent = max === null ? 'Veri yok'
+          : 'En yüksek: ' + fmtNum(max) + ' ' + scale.unit + ' (' + maxCell.lat.toFixed(1).replace('.', ',') + '°K, ' + maxCell.lng.toFixed(1).replace('.', ',') + '°D) · yağışlı hücre: ' + wet + '/' + rects.length;
+      }
+
+      function build() {
+        cellLayer.clearLayers();
+        rects = [];
+        const h = data.stepDegrees / 2;
+        data.cells.forEach(function (cell) {
+          const rect = L.rectangle([[cell.lat - h, cell.lng - h], [cell.lat + h, cell.lng + h]], { interactive: true, weight: 0.5 });
+          rect.bindTooltip('', { sticky: true });
+          rect.addTo(cellLayer);
+          rects.push({ rect: rect, cell: cell });
+        });
+        reportLayer.eachLayer(function (l) { l.bringToFront(); });
+      }
+
+      function showAlert(html, cls) {
+        const box = el('wxAlert');
+        box.textContent = '';
+        if (!html) return;
+        const d = document.createElement('div');
+        d.className = 'alert ' + cls;
+        d.textContent = html;
+        box.appendChild(d);
+      }
+
+      async function load() {
+        try {
+          const resp = await fetch(dataUrl, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+          const json = await resp.json();
+          if (!resp.ok) throw new Error(json && json.error ? json.error : 'http ' + resp.status);
+
+          data = json;
+          build();
+          render();
+          el('wxInfo').textContent = 'Kaynak: ' + data.source + ' · Güncelleme: ' + fmtTime(data.generatedAtUtc) + ' · Izgara: ' + String(data.stepDegrees).replace('.', ',') + '°';
+          showAlert(data.stale ? data.message : '', 'alert-warning');
+        } catch (e) {
+          if (!data) {
+            el('wxInfo').textContent = 'Veri alınamadı';
+            showAlert('Yağış verisi şu anda alınamadı: ' + (e.message || 'bilinmeyen hata') + '. Birkaç dakika sonra tekrar deneyin.', 'alert-warning');
+          }
+        }
+      }
+
+      // ---- Denetimler ----
+      document.querySelectorAll('input[name="wxMode"]').forEach(function (r) {
+        r.addEventListener('change', function () {
+          mode = r.value;
+          el('timeControls').style.visibility = mode === 'hourly' ? 'visible' : 'hidden';
+          if (mode !== 'hourly') stop();
+          render();
+        });
+      });
+
+      const slider = el('slider');
+      slider.addEventListener('input', function () { offset = parseInt(slider.value, 10) || 0; render(); });
+
+      function stop() { if (timer) { clearInterval(timer); timer = null; } el('btnPlay').textContent = 'Oynat'; }
+      el('btnPlay').addEventListener('click', function () {
+        if (timer) { stop(); return; }
+        el('btnPlay').textContent = 'Durdur';
+        timer = setInterval(function () {
+          offset = offset >= 24 ? -24 : offset + 1;
+          slider.value = String(offset);
+          render();
+        }, 700);
+      });
+
+      el('chkZones').addEventListener('change', function (e) {
+        if (e.target.checked) zoneLayer.addTo(map); else map.removeLayer(zoneLayer);
+      });
+
+      // Yetkililer için bildirim işaretçileri (yağış katmanının üstünde)
+      const chkReports = el('chkReports');
+      if (chkReports) {
+        let loaded = false;
+        chkReports.addEventListener('change', async function () {
+          if (!chkReports.checked) { map.removeLayer(reportLayer); return; }
+          if (!loaded) {
+            try {
+              const resp = await fetch(markersUrl, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+              if (!resp.ok) throw new Error('http ' + resp.status);
+              const items = await resp.json();
+              const colors = { Pending: '#6b7f92', Verified: '#1565c0', Rejected: '#d62839', InProgress: '#f59e0b', Resolved: '#2e9e6b' };
+              items.forEach(function (m) {
+                const marker = L.circleMarker([m.lat, m.lng], { radius: 8, color: '#ffffff', weight: 2, fillColor: colors[m.statusKey] || '#6b7f92', fillOpacity: 0.95 });
+                const box = document.createElement('div');
+                const title = document.createElement('strong');
+                title.textContent = '#' + m.id + ' – ' + m.type;
+                box.appendChild(title);
+                box.appendChild(document.createElement('br'));
+                box.appendChild(document.createTextNode(m.status + ' • ' + m.date));
+                box.appendChild(document.createElement('br'));
+                const link = document.createElement('a');
+                link.href = detailsBase + '/' + m.id;
+                link.textContent = 'Detay / İncele';
+                box.appendChild(link);
+                marker.bindPopup(box);
+                marker.addTo(reportLayer);
+              });
+              loaded = true;
+            } catch (e) {
+              chkReports.checked = false;
+              showAlert('Bildirimler yüklenemedi.', 'alert-warning');
+              return;
+            }
+          }
+          reportLayer.addTo(map);
+        });
+      }
+
+      load();
+      setInterval(load, 10 * 60 * 1000);   // sunucu önbelleği dolduğunda taze veriyi alır
+    })();
+  </script>
+}
